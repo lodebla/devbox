@@ -20,7 +20,7 @@ services:
       DEVBOX_PANEL_URL: ""
     ports:
       - target: 22
-        published: "2222"
+        published: "2233"
         protocol: tcp
       - target: 6080
         published: "6080"

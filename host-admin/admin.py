@@ -78,8 +78,10 @@ def setup(args):
         # ssh-copy-id creates temporary files under $HOME/.ssh. The container
         # root filesystem is read-only; keep its bootstrap workspace private too.
         (args.private / ".ssh").mkdir(exist_ok=True, mode=0o700)
+        # -f skips ssh-copy-id's key probe. The probe fails by design on first
+        # contact and makes sshd's PerSourcePenalties drop the next connection.
         subprocess.run(
-            ["ssh-copy-id", "-i", str(key) + ".pub", *options, target],
+            ["ssh-copy-id", "-f", "-i", str(key) + ".pub", *options, target],
             env={**os.environ, "HOME": str(args.private)}, check=True,
         )
         batch, target = connection(config, args.private)

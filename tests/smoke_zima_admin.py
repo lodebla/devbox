@@ -221,6 +221,58 @@ def main():
             assert status == 0 and read_json(results, denied + ".json")["status"] == "rejected"
             assert not (base / "denied-command").exists()
             print("PASS: rejection never authenticates or executes")
+
+            def watch(identifiers, steps, idle="15"):
+                status, transcript = interact(command + ["watch", "--idle-minutes", idle], steps)
+                assert status == 0 and secret.encode() not in transcript, transcript.decode(errors="replace")
+                for file in list(exchange.rglob("*.json")) + [f for f in private.rglob("*") if f.is_file()]:
+                    assert secret.encode() not in file.read_bytes(), "Password persisted by watch"
+                return transcript, [json.loads(run(client + ["result", i]).stdout) for i in identifiers]
+
+            def ordered(*commands):
+                # watch serves oldest first; keep fixture mtimes distinct.
+                identifiers = []
+                for argv in commands:
+                    identifiers.append(request(argv))
+                    time.sleep(0.05)
+                return identifiers
+
+            policy()
+            first, second = ordered(["/usr/bin/id", "-u"], ["/usr/bin/printf", "cached"])
+            transcript, outcome = watch([first, second], [
+                ("Approve " + first, "y", False),
+                ("kept in memory", secret, True),
+                ("Approve " + second, "y", False),
+                ("(2 handled)", "q", False),
+            ])
+            assert [r["stdout"] for r in outcome] == ["0\n", "cached"], outcome
+            assert transcript.count(b"kept in memory for this session only") == 1, transcript
+            print("PASS: watch reuses the in-memory sudo password across approved requests")
+
+            first, second = ordered(["/usr/bin/id", "-u"], ["/usr/bin/printf", "again"])
+            transcript, outcome = watch([first, second], [
+                ("Approve " + first, "y", False),
+                ("kept in memory for this session only", secret, True),
+                ("Approve " + second, "y", False),
+                ("inactivity.\r\nZimaOS sudo password (kept in memory for this session only): ", secret, True),
+                ("(2 handled)", "q", False),
+            ], idle="0")
+            assert [r["stdout"] for r in outcome] == ["0\n", "again"], outcome
+            assert transcript.count(b"kept in memory for this session only") == 2, transcript
+            print("PASS: watch forgets the sudo password after the idle timeout")
+
+            marker = base / "watch-wrong-password"
+            wrong, later = ordered(["/usr/bin/touch", str(marker)], ["/usr/bin/id", "-u"])
+            transcript, outcome = watch([wrong], [
+                ("Approve " + wrong, "y", False),
+                ("kept in memory for this session only", "wrong-fixture-password", True),
+                ("Approve " + later, "", False),
+                ("(1 handled)", "q", False),
+            ])
+            assert outcome[0]["exit_code"] != 0 and not marker.exists(), outcome
+            assert b"command was not executed" in transcript, transcript
+            assert subprocess.run(client + ["result", later], capture_output=True).returncode != 0
+            print("PASS: watch wrong password executes nothing; Enter leaves a request pending")
         finally:
             if daemon is not None:
                 daemon.terminate()

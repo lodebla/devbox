@@ -9,15 +9,19 @@ from pathlib import Path
 import re
 import resource
 import shlex
+import select
 import signal
 import subprocess
 import sys
 import tempfile
+import time
 import warnings
 
 from common import read_json, request_id, shared_dirs, validate_request, write_json
 
 OUTPUT_LIMIT = 256 * 1024
+AUTH_FAILED = "zima-admin: sudo authentication failed"
+AUTH_EXIT = 97
 
 
 def terminal():
@@ -111,7 +115,8 @@ def run_remote(config, private, request, password):
         # Both sudo invocations share a remote parent for non-TTY timestamp scope.
         # Invalidate before authentication and revoke again when the shell exits.
         command = (
-            "trap 'sudo -k' 0; sudo -k && sudo -S -p '' -v && "
+            "trap 'sudo -k' 0; sudo -k && "
+            "{ sudo -S -p '' -v || { echo '" + AUTH_FAILED + "' >&2; exit " + str(AUTH_EXIT) + "; }; } && "
             "sudo -n -p '' -- " + shlex.join(argv) + " </dev/null"
         )
     else:
@@ -142,58 +147,169 @@ def run_remote(config, private, request, password):
         return process.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
 
+class PasswordCache:
+    """sudo password held only in this process's memory, forgotten after inactivity."""
+
+    def __init__(self, tty, idle_seconds, prompt):
+        self.tty, self.idle_seconds, self.prompt = tty, idle_seconds, prompt
+        self.value, self.used = None, 0.0
+
+    def expire(self):
+        if self.value is not None and time.monotonic() - self.used > self.idle_seconds:
+            self.value = None
+            self.tty.write("sudo password forgotten after inactivity.\n")
+
+    def get(self):
+        self.expire()
+        if self.value is None:
+            # getpass normally falls back to echoed stdin if terminal
+            # controls fail. Fail closed instead of accepting that path.
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", getpass.GetPassWarning)
+                self.value = (getpass.getpass(self.prompt, stream=self.tty) + "\n").encode()
+        self.used = time.monotonic()
+        return self.value
+
+    def clear(self):
+        self.value = None
+
+
+def load_request(requests, ledger, identifier):
+    request = validate_request(read_json(requests, identifier + ".json"))
+    if request["id"] != identifier:
+        raise ValueError("Request ID does not match its filename")
+    if (ledger / (identifier + ".json")).exists():
+        raise ValueError("Request already consumed; create a new request instead of replaying it")
+    return request
+
+
+def show(tty, config, request):
+    tty.write("\nDestination: " + json.dumps(config, ensure_ascii=True) + "\n")
+    tty.write("Request: " + request["id"] + "\n")
+    tty.write("sudo: " + str(request["sudo"]) + "\n")
+    # JSON escaping prevents terminal control characters from hiding the command.
+    tty.write("Exact argv: " + json.dumps(request["argv"], ensure_ascii=True) + "\n")
+    tty.write("Command stdout/stderr will be shared with the agent. Do not approve secret-reading commands.\n")
+
+
+def execute(config, private, request, passwords):
+    result = {"version": 1, "id": request["id"], "status": "completed", "exit_code": None, "stdout": "", "stderr": ""}
+    try:
+        password = passwords.get() if request["sudo"] else None
+        code, out, err = run_remote(config, private, request, password)
+        if request["sudo"] and code == AUTH_EXIT and err.rstrip().endswith(AUTH_FAILED):
+            # The command never ran. Forget the wrong password so the next request prompts again.
+            passwords.clear()
+            passwords.tty.write("sudo authentication failed; the command was not executed.\n")
+        result.update(exit_code=code, stdout=out, stderr=err)
+    except getpass.GetPassWarning:
+        result.update(status="interrupted", stderr="Cannot disable password echo; authentication refused without reading a password.")
+    except (KeyboardInterrupt, OSError) as error:
+        result.update(status="interrupted", stderr="Execution interrupted; check host state before submitting again.")
+        if isinstance(error, OSError):
+            result["stderr"] += " " + str(error)
+    return result
+
+
+def publish(ledger, results, request, result):
+    # Preserve authoritative result privately before exposing it to untrusted storage.
+    write_json(ledger, request["id"] + ".json", {"request": request, "result": result})
+    write_json(results, request["id"] + ".json", result)
+    print("Result shared: " + request["id"] + " (" + result["status"] + ")", flush=True)
+
+
+def rejected(request):
+    return {"version": 1, "id": request["id"], "status": "rejected", "exit_code": None, "stdout": "", "stderr": ""}
+
+
 def approve(args):
     with terminal() as tty:
         identifier = request_id(args.id)
         ledger = private_dirs(args.private)
         requests, results = shared_dirs(args.exchange)
-        request = validate_request(read_json(requests, identifier + ".json"))
-        if request["id"] != identifier:
-            raise ValueError("Request ID does not match its filename")
-        if (ledger / (identifier + ".json")).exists():
-            raise ValueError("Request already consumed; create a new request instead of replaying it")
+        request = load_request(requests, ledger, identifier)
         config = read_json(args.private, "config.json")
         connection(config, args.private)
-        tty.write("\nDestination: " + json.dumps(config, ensure_ascii=True) + "\n")
-        tty.write("Request: " + identifier + "\n")
-        tty.write("sudo: " + str(request["sudo"]) + "\n")
-        # JSON escaping prevents terminal control characters from hiding the command.
-        tty.write("Exact argv: " + json.dumps(request["argv"], ensure_ascii=True) + "\n")
-        tty.write("Command stdout/stderr will be shared with the agent. Do not approve secret-reading commands.\n")
+        show(tty, config, request)
         tty.write("Type APPROVE to execute this exact snapshot, or REJECT to deny: ")
         tty.flush()
         answer = tty.readline().strip()
         if answer not in ("APPROVE", "REJECT"):
             raise ValueError("Cancelled; request remains pending")
         claim(ledger, identifier, request)
-        result = {"version": 1, "id": identifier, "status": "rejected", "exit_code": None, "stdout": "", "stderr": ""}
+        passwords = PasswordCache(tty, 0, "ZimaOS sudo password (not saved): ")
         try:
-            if answer == "APPROVE":
-                password = None
-                if request["sudo"]:
-                    # getpass normally falls back to echoed stdin if terminal
-                    # controls fail. Fail closed instead of accepting that path.
-                    with warnings.catch_warnings():
-                        warnings.simplefilter("error", getpass.GetPassWarning)
-                        password = (getpass.getpass("ZimaOS sudo password (not saved): ", stream=tty) + "\n").encode()
-                try:
-                    code, out, err = run_remote(config, args.private, request, password)
-                finally:
-                    password = None
-                result.update(status="completed", exit_code=code, stdout=out, stderr=err)
-        except getpass.GetPassWarning:
-            result.update(status="interrupted", stderr="Cannot disable password echo; authentication refused without reading a password.")
-        except (KeyboardInterrupt, OSError) as error:
-            result.update(status="interrupted", stderr="Execution interrupted; check host state before submitting again.")
-            if isinstance(error, OSError):
-                result["stderr"] += " " + str(error)
-        # Preserve authoritative result privately before exposing it to untrusted storage.
-        write_json(ledger, identifier + ".json", {"request": request, "result": result})
-        write_json(results, identifier + ".json", result)
-        print("Result shared: " + identifier + " (" + result["status"] + ")")
+            result = execute(config, args.private, request, passwords) if answer == "APPROVE" else rejected(request)
+        finally:
+            passwords.clear()
+        publish(ledger, results, request, result)
         if result["exit_code"] not in (None, 0):
             return 1
         return 0 if result["status"] != "interrupted" else 1
+
+
+def pending(requests, ledger, skipped):
+    # Oldest first. Names are untrusted: only canonical request IDs are considered.
+    found = []
+    for name in os.listdir(requests):
+        identifier = name[:-5] if name.endswith(".json") else ""
+        if not re.fullmatch(r"[0-9a-f]{32}", identifier) or identifier in skipped:
+            continue
+        if (ledger / name).exists():
+            continue
+        try:
+            info = os.stat(requests / name, follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        found.append((info.st_mtime_ns, identifier))
+    return [identifier for _, identifier in sorted(found)]
+
+
+def watch(args):
+    with terminal() as tty:
+        ledger = private_dirs(args.private)
+        requests, results = shared_dirs(args.exchange)
+        config = read_json(args.private, "config.json")
+        connection(config, args.private)
+        passwords = PasswordCache(tty, args.idle_minutes * 60,
+                                  "ZimaOS sudo password (kept in memory for this session only): ")
+        skipped, handled = set(), 0
+        tty.write("Watching for requests. Each one still needs y. sudo password is forgotten after "
+                  + format(args.idle_minutes, "g") + " idle minutes or when you quit.\n")
+        try:
+            while True:
+                for identifier in pending(requests, ledger, skipped):
+                    try:
+                        request = load_request(requests, ledger, identifier)
+                    except (OSError, ValueError) as error:
+                        tty.write("Ignoring invalid request " + identifier + ": " + str(error) + "\n")
+                        skipped.add(identifier)
+                        continue
+                    show(tty, config, request)
+                    tty.write("Approve " + identifier + "? [y]es / [n]o reject / Enter skip: ")
+                    tty.flush()
+                    answer = tty.readline().strip().lower()
+                    if answer not in ("y", "n"):
+                        skipped.add(identifier)
+                        tty.write("Skipped; still pending.\n")
+                        continue
+                    claim(ledger, identifier, request)
+                    result = execute(config, args.private, request, passwords) if answer == "y" else rejected(request)
+                    publish(ledger, results, request, result)
+                    handled += 1
+                    if result["status"] == "interrupted":
+                        return 1
+                tty.write("Waiting for requests (" + str(handled) + " handled). Type q + Enter to quit.\n")
+                tty.flush()
+                while True:
+                    passwords.expire()
+                    ready, _, _ = select.select([tty], [], [], 1.0)
+                    if ready and tty.readline().strip().lower() == "q":
+                        return 0
+                    if pending(requests, ledger, skipped):
+                        break
+        finally:
+            passwords.clear()
 
 
 def parser():
@@ -208,6 +324,8 @@ def parser():
     configure.add_argument("--port", type=int, default=22)
     approval = commands.add_parser("approve", help="Review and approve or reject exactly one request")
     approval.add_argument("id")
+    watching = commands.add_parser("watch", help="Review requests as they arrive; sudo password cached in memory")
+    watching.add_argument("--idle-minutes", type=float, default=15)
     return value
 
 
@@ -224,6 +342,8 @@ def main():
         if args.action == "setup":
             setup(args)
             return 0
+        if args.action == "watch":
+            return watch(args)
         return approve(args)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         print("zima-admin: " + str(error), file=sys.stderr)

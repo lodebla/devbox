@@ -976,6 +976,19 @@ dal comando, il cui stdin è `/dev/null`: anche una regola `NOPASSWD` non lascia
 la password disponibile al comando. La cache sudo viene invalidata prima
 dell'autenticazione e al termine della shell remota.
 
+### Sessione `watch`
+
+```bash
+sudo docker exec -it zima-admin zima-admin watch
+```
+
+Resta in attesa e mostra ogni nuova richiesta con lo stesso riepilogo di
+`approve`: rispondi `y` per eseguire, `n` per rifiutare, Invio per lasciarla
+pendente. La password sudo è chiesta alla prima richiesta `--sudo` e conservata
+solo nella memoria di questo processo, mai su disco; viene dimenticata dopo
+15 minuti senza utilizzo (`--idle-minutes N`), dopo una password errata, e
+quando esci con `q` o Ctrl-C. Ogni comando richiede comunque la tua conferma.
+
 Il modulo non apre una shell root permanente. Tuttavia **il comando che approvi
 può farlo**, cambiare autorizzazioni o leggere segreti: l'approvazione non è una
 sandbox del comando. Non approvare comandi che non comprendi o che aggirano il

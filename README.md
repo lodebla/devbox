@@ -176,6 +176,15 @@ sudo docker exec -it zima-admin zima-admin setup IP_ZIMAOS UTENTE_ZIMAOS
 sudo docker exec -it zima-admin zima-admin approve ID_RICHIESTA
 ```
 
+Per non copiare gli ID, tieni aperta una sessione `watch`: mostra ogni richiesta
+appena arriva e chiede `y`/`n`. La password sudo è chiesta una volta e tenuta solo
+nella memoria del processo, dimenticata dopo 15 minuti di inattività
+(`--idle-minutes N`) o all'uscita (`q`):
+
+```bash
+sudo docker exec -it zima-admin zima-admin watch
+```
+
 Le password SSH del bootstrap e sudo vengono inserite soltanto nel terminale
 personale. La password sudo passa in memoria e tramite una pipe anonima: non è
 salvata, passata negli argomenti o in variabili d'ambiente, né restituita al

@@ -18,6 +18,9 @@ Persistent coding workstation designed for a ZimaOS server:
 - Fusion Harness multi-model orchestration integrated with OMP
 - automatic Command Code provider and stack seeding
 - deterministic Fusion Harness compatibility tests
+- memory protection for parallel agent sessions: a 5 GB container ceiling without swap (`mem_limit` in the
+  Compose files) and `meta-guard`, started at boot, which runs the meta-project's `meta.py guard` and stops one
+  heavy command when memory pressure stays high (log in `/persist/meta-guard.log`)
 
 The daily workflow does **not** require Docker or root access on the ZimaOS host after the initial Custom App installation.
 

@@ -199,6 +199,12 @@ if ! gosu dev env HOME=/home/dev DEVBOX_PANEL_PORT="${DEVBOX_PANEL_PORT:-7690}" 
   log "WARNING: phone panel did not start; inspect with: omp-panel logs"
 fi
 
+# Memory guard of the meta-project: stops one heavy command when memory pressure stays high, instead of letting
+# the agents' builds and tests stall the machine. Started here so it runs even when no agent session does; the
+# low OOM score keeps the kernel from killing it first.
+log "Starting the meta-project memory guard"
+choom -n -900 -- gosu dev env HOME=/home/dev nohup /usr/local/bin/meta-guard > /dev/null 2>&1 &
+
 # Serve only dev's sessions, authenticated by its persistent SSH keys.
 # Tern is its own foreground service; containers do not run systemd.
 log "Starting Tern remote service on container port 8376/UDP"

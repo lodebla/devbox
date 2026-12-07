@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# meta-guard — keep the meta-project's memory guard running for the whole life of the container.
+#
+# `meta.py guard` watches memory pressure; when it stays high it stops the newest heavy command (never an agent
+# session) and tells the user, so that a memory shortage ends one command instead of stalling the machine for hours.
+# The entrypoint starts this loop with a low OOM score so that the kernel takes anything else first.
+# It waits until a meta-project exists (the pointer written by `meta.py init`) and restarts the guard if it exits.
+set -uo pipefail
+
+pointer=${AGENT_META_POINTER:-$HOME/.config/agent-meta/path}
+meta=${AGENT_META_PY:-$HOME/.omp/agent/skills/meta-project/scripts/meta.py}
+log=${META_GUARD_LOG:-/persist/meta-guard.log}
+
+while true; do
+  if [[ -s "$pointer" && -f "$meta" ]]; then
+    AGENT_META="$(cat "$pointer")" python3 "$meta" guard >> "$log" 2>&1
+    echo "$(date -Is) meta-guard: guard exited with $?; restarting in 30 s" >> "$log"
+  fi
+  sleep 30
+done

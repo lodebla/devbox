@@ -6,6 +6,11 @@ services:
     hostname: omp-devbox
     restart: unless-stopped
     shm_size: "1gb"
+    # Hard memory ceiling for everything in devbox (agents, builds, tests, browser), without swap: when it is
+    # reached the kernel kills the heaviest command (meta-project lanes have the highest OOM score) instead of
+    # swapping the whole host into a stall. Raise it only if the host has the RAM to spare.
+    mem_limit: 5g
+    memswap_limit: 5g
     environment:
       TZ: Europe/Rome
       PUID: "1000"

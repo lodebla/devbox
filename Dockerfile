@@ -132,6 +132,7 @@ RUN rm /usr/local/bin/zima-admin \
              /usr/local/bin/omp-raw \
              /usr/local/bin/omp-update \
              /usr/local/bin/orca-update \
+             /usr/local/bin/meta-guard \
              /usr/local/bin/entrypoint
 
 WORKDIR /workspace

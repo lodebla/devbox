@@ -7,6 +7,7 @@ ARG COMMANDCODE_PROVIDER_VERSION=0.4.2
 ARG YAML_VERSION=2.9.0
 ARG CHROME_DEVTOOLS_MCP_VERSION=1.6.0
 ARG CODEX_VERSION=latest
+ARG CLAUDE_CODE_VERSION=latest
 
 FROM golang:bookworm AS orca-builder
 RUN mkdir -p /out && GOBIN=/out go install github.com/orca-cli/orca/cmd/orca@latest
@@ -22,6 +23,7 @@ ARG YAML_VERSION
 ARG TREE_SITTER_CLI_VERSION
 ARG CHROME_DEVTOOLS_MCP_VERSION
 ARG CODEX_VERSION
+ARG CLAUDE_CODE_VERSION
 ENV DEBIAN_FRONTEND=noninteractive \
     TZ=Europe/Rome \
     LANG=C.utf8 \
@@ -95,8 +97,10 @@ COPY config/fusion-harness/model-stack-trio.yaml /etc/devbox/fusion-harness/mode
 RUN npm install --global \
       "chrome-devtools-mcp@${CHROME_DEVTOOLS_MCP_VERSION}" \
       "@openai/codex@${CODEX_VERSION}" \
+      "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
     && chrome-devtools-mcp --help >/dev/null \
-    && codex --version
+    && codex --version \
+    && claude --version
 
 COPY --from=orca-builder /out/orca /usr/local/bin/orca
 

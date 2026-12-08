@@ -199,11 +199,13 @@ if ! gosu dev env HOME=/home/dev DEVBOX_PANEL_PORT="${DEVBOX_PANEL_PORT:-7690}" 
   log "WARNING: phone panel did not start; inspect with: omp-panel logs"
 fi
 
-# Memory guard of the meta-project: stops one heavy command when memory pressure stays high, instead of letting
-# the agents' builds and tests stall the machine. Started here so it runs even when no agent session does; the
-# low OOM score keeps the kernel from killing it first.
-log "Starting the meta-project memory guard"
-choom -n -900 -- gosu dev env HOME=/home/dev nohup /usr/local/bin/meta-guard > /dev/null 2>&1 &
+# Meta-project services. The memory guard stops one heavy command when memory pressure stays high, instead of
+# letting the agents' builds and tests stall the machine; the low OOM score keeps the kernel from killing it
+# first. The bot answers /brief on the notification channel's Telegram bot. Started here so they run even when
+# no agent session does.
+log "Starting the meta-project memory guard and Telegram bot"
+choom -n -900 -- gosu dev env HOME=/home/dev nohup /usr/local/bin/meta-service guard > /dev/null 2>&1 &
+gosu dev env HOME=/home/dev nohup /usr/local/bin/meta-service bot > /dev/null 2>&1 &
 
 # Serve only dev's sessions, authenticated by its persistent SSH keys.
 # Tern is its own foreground service; containers do not run systemd.

@@ -15,8 +15,8 @@ services:
     restart: unless-stopped
     shm_size: "1gb"
     # Same ceiling as zimaos-compose.yml: see the note there.
-    mem_limit: 5g
-    memswap_limit: 5g
+    mem_limit: 6g
+    memswap_limit: 9g
     environment:
       TZ: Europe/Rome
       PUID: "1000"

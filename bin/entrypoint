@@ -213,5 +213,9 @@ gosu dev env HOME=/home/dev TERN_CONFIG_DIR=/persist/tern \
       --listen 0.0.0.0:8376 --state-dir /persist/tern/remote \
       > /persist/tern/remote.log 2>&1 &
 
+if [[ -s /persist/openbot-link/openbot.pub ]]; then
+  /usr/local/bin/enable-openbot-link || log "WARNING: optional OpenBot link did not start"
+fi
+
 log "Starting SSH on container port 22"
 exec /usr/sbin/sshd -D -e -f /etc/ssh/sshd_config

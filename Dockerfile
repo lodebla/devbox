@@ -11,6 +11,8 @@ ARG CLAUDE_CODE_VERSION=latest
 
 FROM golang:bookworm AS orca-builder
 RUN mkdir -p /out && GOBIN=/out go install github.com/orca-cli/orca/cmd/orca@latest
+COPY openbot-link/*.go /src/openbot-link/
+RUN CGO_ENABLED=0 go build -trimpath -o /out/openbot-link /src/openbot-link/*.go
 
 FROM oven/bun:${BUN_VERSION}-debian AS bun-source
 
@@ -45,6 +47,7 @@ RUN ln -sf /usr/local/bin/bun /usr/local/bin/bunx
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       openssh-server sudo gosu tmux \
+      acl \
       git gh git-lfs ripgrep rsync fd-find xclip \
       curl wget ca-certificates gnupg jq unzip zip qrencode \
       build-essential make cmake pkg-config \
@@ -103,6 +106,7 @@ RUN npm install --global \
     && claude --version
 
 COPY --from=orca-builder /out/orca /usr/local/bin/orca
+COPY --from=orca-builder /out/openbot-link /usr/local/bin/openbot-link
 
 # node:24-bookworm already provides node:node with UID/GID 1000. Reuse it for
 # the persistent dev account instead of attempting to allocate UID/GID 1000 twice.
@@ -116,6 +120,7 @@ RUN groupmod --new-name dev node \
     && chown -R dev:dev /opt/omp /opt/npm-global
 
 COPY config/sshd_config /etc/ssh/sshd_config
+COPY config/openbot-sshd.conf /etc/devbox/openbot-sshd.conf
 COPY config/omp-server.yml /etc/devbox/omp-server.yml
 COPY config/omp-devbox-mcp.json /etc/devbox/omp-devbox-mcp.json
 COPY config/tmux.conf /etc/devbox/tmux.conf
@@ -128,6 +133,7 @@ RUN rm /usr/local/bin/zima-admin \
              /usr/local/bin/browser-gui \
              /usr/local/bin/omp-sync-import \
              /usr/local/bin/enable-fusion-harness \
+             /usr/local/bin/enable-openbot-link \
              /usr/local/bin/devbox-health \
              /usr/local/bin/omp-session \
              /usr/local/bin/omp-qr \

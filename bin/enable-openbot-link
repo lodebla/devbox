@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+state=/persist/openbot-link
+worker=openbot-omp
+home=/persist/openbot-omp
+
+if [[ $# == 0 && ! -s "$state/openbot.pub" ]]; then
+  exit 0
+fi
+if [[ $# != 0 && ( $# != 2 || $1 != grant || ! $2 =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$ ) ]]; then
+  echo 'Usage: sudo enable-openbot-link [grant PROJECT]' >&2
+  exit 2
+fi
+
+if ! id "$worker" &>/dev/null; then
+  useradd --uid 1970 --user-group --no-create-home --home-dir "$home" --shell /bin/sh --password '*' --no-log-init "$worker"
+fi
+[[ "$(id -u "$worker")" == 1970 && "$(getent passwd "$worker" | cut -d: -f6)" == "$home" ]]
+install -d -m 0700 -o "$worker" -g "$worker" "$home"
+install -d -m 0700 -o dev -g dev "$state" "$state/transport"
+setfacl -m "u:$worker:rx" /workspace
+for path in /home/dev /zima-exchange /persist/{ssh,ssh-host-keys,omp,config,data,codex,chromium,perch,orca,bin,tern,panel,vnc}; do
+  if [[ -d "$path" && ! -L "$path" ]]; then
+    setfacl -m "u:$worker:---" "$path"
+  fi
+done
+
+if [[ $# == 2 ]]; then
+  repo="/workspace/$2"
+  [[ -d "$repo" && ! -L "$repo" ]] || { echo "Not a project directory: $repo" >&2; exit 2; }
+  # Keep .git metadata read-only; share ownership of newly created working files.
+  gosu dev find -P "$repo" -xdev -name .git -prune -o -type d \
+    -exec setfacl -P -m "u:$worker:rwx,d:u:$worker:rwx,d:u:dev:rwx" {} +
+  gosu dev find -P "$repo" -xdev -name .git -prune -o -type f \
+    -exec setfacl -P -m "u:$worker:rwX" {} +
+  if ! gosu "$worker" git config --global --get-all safe.directory | grep -Fxq "$repo"; then
+    gosu "$worker" git config --global --add safe.directory "$repo"
+  fi
+fi
+
+[[ -s "$state/openbot.pub" ]] || exit 0
+if [[ ! -r /run/openbot-network-guard || "$(cat /run/openbot-network-guard)" != "$(readlink /proc/self/ns/net)" ]]; then
+  echo 'OpenBot SSH not started: apply the Devbox loopback guard from ZimaOS first.' >&2
+  exit 1
+fi
+ssh-keygen -l -f "$state/openbot.pub" >/dev/null
+{ printf 'restrict '; cat "$state/openbot.pub"; } > /etc/devbox/openbot-authorized-key
+chmod 644 /etc/devbox/openbot-authorized-key
+/usr/sbin/sshd -t -f /etc/devbox/openbot-sshd.conf
+if [[ ! -f /run/openbot-sshd.pid ]] || ! kill -0 "$(cat /run/openbot-sshd.pid)" 2>/dev/null; then
+  /usr/sbin/sshd -f /etc/devbox/openbot-sshd.conf
+fi
+if [[ ! -f /run/openbot-link.pid ]] || ! kill -0 "$(cat /run/openbot-link.pid)" 2>/dev/null; then
+  gosu dev nohup /usr/local/bin/openbot-link listen-ssh "$state/transport/ssh.sock" \
+    </dev/null >>"$state/ssh.log" 2>&1 &
+  echo "$!" > /run/openbot-link.pid
+fi

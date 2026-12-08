@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+umask 077
+/data/.config/devbox-link/openbot-link relay /data/.config/OpenBot/automation /run/devbox-link/api.sock &
+exec /opt/OpenBot/app/resources/hosting/openbot-container "$@"

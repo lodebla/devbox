@@ -1,3 +1,7 @@
+---
+lastUpdated: 2026-11-16
+---
+
 # OMP Devbox for ZimaOS
 
 Persistent coding workstation designed for a ZimaOS server:
@@ -158,43 +162,14 @@ Follow **[GUIDA-ZIMAOS.md](GUIDA-ZIMAOS.md)**. It includes image publishing, Zim
 
 ## Accesso amministrativo a ZimaOS
 
-`zima-host` prepara richieste per l'host senza eseguirle. Il container separato
-`zima-admin` conserva chiave SSH e configurazione in un volume privato **non
-montato in devbox**. Non espone porte e non riceve il socket Docker o privilegi
-host. Ogni esecuzione richiede un'approvazione da un terminale personale.
+L'agent crea richieste con `zima-host` da devbox. L'utente le approva nel proprio
+terminale con `zima-admin watch`: ogni comando richiede conferma, mentre la
+password sudo resta nella memoria del processo amministrativo per la sessione,
+con scadenza dopo 15 minuti senza utilizzo.
 
-Dentro devbox, anche dall'agent:
+La [guida operativa per agent e utente](docs/guides/accesso-zimaos.md) è il
+riferimento per uso quotidiano, configurazione iniziale, aggiornamento
+dell'immagine, diagnosi e revoca. Chiave e configurazione SSH rimangono nel
+container separato `zima-admin`, mai montate in devbox; l'output dei comandi
+approvati è invece condiviso con l'agent e non deve contenere segreti.
 
-```bash
-zima-host request --sudo -- docker ps
-zima-host list
-zima-host result ID_RICHIESTA
-```
-
-Da una tua connessione SSH o dal terminale web di **ZimaOS**, non dagli strumenti
-dell'agent, configura una volta e approva le singole richieste:
-
-```bash
-sudo docker exec -it zima-admin zima-admin setup IP_ZIMAOS UTENTE_ZIMAOS
-sudo docker exec -it zima-admin zima-admin approve ID_RICHIESTA
-```
-
-Per non copiare gli ID, tieni aperta una sessione `watch`: mostra ogni richiesta
-appena arriva e chiede `y`/`n`. La password sudo è chiesta una volta e tenuta solo
-nella memoria del processo, dimenticata dopo 15 minuti di inattività
-(`--idle-minutes N`) o all'uscita (`q`):
-
-```bash
-sudo docker exec -it zima-admin zima-admin watch
-```
-
-Le password SSH del bootstrap e sudo vengono inserite soltanto nel terminale
-personale. La password sudo passa in memoria e tramite una pipe anonima: non è
-salvata, passata negli argomenti o in variabili d'ambiente, né restituita al
-modello. L'output **del comando approvato** è invece condiviso: non approvare
-comandi che leggono credenziali o avviano shell/servizi amministrativi permanenti.
-
-Servono le due immagini aggiornate e i mount del Compose aggiornato; un semplice
-restart della vecchia devbox non aggiunge il modulo. Installazione, verifica
-dell'identità SSH, limiti e revoca sono nella sezione **20** di
-[GUIDA-ZIMAOS.md](GUIDA-ZIMAOS.md).
